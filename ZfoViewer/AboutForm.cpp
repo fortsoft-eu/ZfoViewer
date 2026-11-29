@@ -608,6 +608,10 @@ void AboutForm::Layout(bool resize) const {
 
 /// Handles this form's native commands, layout, theme, DPI changes and resource cleanup.
 INT_PTR AboutForm::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_HELP) {
+        SendMessageW(ownerWindow, WM_COMMAND, ID_HELP_CONTENTS, 0);
+        return TRUE;
+    }
     if (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_SCREENSAVE && ShouldInhibitScreenSaver()) {
         return TRUE;
     }
