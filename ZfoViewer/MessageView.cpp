@@ -1612,7 +1612,10 @@ void MessageView::Display(const ZfoDocument* document, AppLanguage language, boo
             text += L"\r";
         }
     }
-    SendMessageW(window, WM_SETREDRAW, FALSE, 0);
+    bool visible = GetWindowLongPtrW(window, GWL_STYLE) & WS_VISIBLE;
+    if (visible) {
+        SendMessageW(window, WM_SETREDRAW, FALSE, 0);
+    }
     SetWindowTextW(window, text.c_str());
     CHARFORMAT2W format{};
     format.cbSize = sizeof(format);
@@ -1645,8 +1648,10 @@ void MessageView::Display(const ZfoDocument* document, AppLanguage language, boo
     CHARRANGE selection{};
     SendMessageW(window, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
     SendMessageW(window, WM_VSCROLL, SB_TOP, 0);
-    SendMessageW(window, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(window, nullptr, TRUE);
+    if (visible) {
+        SendMessageW(window, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(window, nullptr, TRUE);
+    }
 }
 
 /// Loads formatted XML and colors its syntax without changing the selected font or source text.
