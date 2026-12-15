@@ -61,8 +61,8 @@ using ZfoRenameProgressHandler = void (*)(const std::filesystem::path& path, voi
 
 /// Processes the ZFO directory tree, retains the newest equivalent envelope and avoids name collisions.
 ZfoRenameResult RenameZfoFiles(const std::filesystem::path& folder, const std::vector<ZfoNamePart>& parts,
-    UINT nameLength, AppLanguage language, wchar_t separator, ZfoRenameProgressHandler progress = nullptr,
-    void* context = nullptr);
+    UINT nameLength, AppLanguage language, wchar_t separator, bool lowercaseExtensions,
+    ZfoRenameProgressHandler progress = nullptr, void* context = nullptr);
 
 class ZfoDocument;
 
@@ -120,6 +120,7 @@ private:
     std::filesystem::path folder;
     UINT nameLength = 80;
     wchar_t separator = L' ';
+    bool lowercaseExtensions = true;
 
     /// Worker output, consumed by the UI thread only after the worker handle signals completion.
     ZfoRenameResult result;

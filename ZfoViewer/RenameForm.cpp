@@ -48,6 +48,7 @@ struct ZfoRenameCandidate {
     std::array<BYTE, 32> checksum{};
     ZfoFileName name;
     std::wstring stem;
+    std::wstring extension;
     std::uint64_t timestamp = 0;
     MessageDirection direction = MessageDirection::Unknown;
     size_t keeper = 0;
@@ -457,13 +458,13 @@ static void RenameCandidate(ZfoRenameCandidate& candidate, HANDLE file, ZfoRenam
     if (candidate.removed || candidate.stem.empty()) {
         return;
     }
+    const std::wstring& extension = candidate.extension;
     size_t suffix = 0;
     while(true) {
         std::wstring number;
         if (suffix) {
             number = L"[" + std::to_wstring(suffix) + L"]";
         }
-        std::wstring extension = candidate.path.extension().wstring();
         std::wstring stem = candidate.name.Stem(number.size() + extension.size());
         if (stem.empty()) {
             candidate.renameFailed = true;
@@ -524,8 +525,8 @@ static void CollectRenameResults(const std::vector<ZfoRenameCandidate>& candidat
 /// Reads only naming metadata and payload checksums, applying each file change without waiting for the batch.
 /// Matches duplicates independently of CMS signatures and retains the newest readable envelope timestamp.
 ZfoRenameResult RenameZfoFiles(const std::filesystem::path& folder, const std::vector<ZfoNamePart>& parts,
-        UINT nameLength, AppLanguage language, wchar_t separator, ZfoRenameProgressHandler progress,
-        void* context) {
+        UINT nameLength, AppLanguage language, wchar_t separator, bool lowercaseExtensions,
+        ZfoRenameProgressHandler progress, void* context) {
     std::filesystem::path folderPath = FileSystemPath(folder);
     DWORD attributes = GetFileAttributesW(folderPath.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
@@ -564,14 +565,18 @@ ZfoRenameResult RenameZfoFiles(const std::filesystem::path& folder, const std::v
             candidate.originalPath = path;
             candidate.path = path;
             candidate.name = ZfoFileName::FromDocument(document, parts, nameLength, language, separator);
-            candidate.stem = candidate.name.Stem(path.extension().wstring().size());
+            candidate.extension = path.extension().wstring();
+            if (lowercaseExtensions) {
+                CharLowerBuffW(candidate.extension.data(), static_cast<DWORD>(candidate.extension.size()));
+            }
+            candidate.stem = candidate.name.Stem(candidate.extension.size());
             candidate.identifier = document.identifier;
             candidate.checksum = MessageChecksum(document.messageContent);
             candidate.timestamp = document.envelopeTimestamp;
             candidate.direction = document.direction;
             candidate.keeper = candidates.size();
             candidate.canDeduplicate = document.envelopeTimestampReadable && !document.messageContent.empty();
-            candidate.canonical = path.filename() == candidate.stem + path.extension().wstring();
+            candidate.canonical = path.filename() == candidate.stem + candidate.extension;
             size_t current = candidates.size();
             candidates.push_back(std::move(candidate));
             std::vector<size_t>& group = groups[document.identifier];
@@ -978,6 +983,7 @@ void RenameForm::Start() {
     SetDlgItemTextW(window, IDC_RENAME_FOLDER, folder.c_str());
     SaveConfiguration();
     nameLength = settings->tabNameLength;
+    lowercaseExtensions = settings->lowercaseExtensions;
     result = {};
     error.clear();
     if (!SetTimer(window, RenameTimer, 100, nullptr)) {
@@ -1001,7 +1007,7 @@ DWORD WINAPI RenameForm::Convert(void* parameter) {
     }
     try {
         form->result = RenameZfoFiles(form->folder, form->parts, form->nameLength,
-            form->language, form->separator, RecordCurrentPath, form);
+            form->language, form->separator, form->lowercaseExtensions, RecordCurrentPath, form);
     } catch (const std::exception& error) {
         form->error = error.what();
     }
