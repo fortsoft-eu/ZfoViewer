@@ -158,7 +158,7 @@ private:
     HelpForm help;
     FindForm find;
 
-    /// Saves distinct message paths at shutdown when session remembering is enabled.
+    /// Saves distinct message paths and the selected message or XML view when session remembering is enabled.
     void SaveOpenFiles();
 
     /// Returns the active message or XML-source tab, or null when no tab is selected.

@@ -696,33 +696,56 @@ bool MainForm::OpenFile(const std::filesystem::path& path) {
     }
 }
 
-/// Restores saved message tabs when startup has no explicit file arguments.
+/// Restores saved message tabs and their selected message or XML view when no file arguments are supplied.
 void MainForm::RestoreOpenFiles() {
     std::vector<std::filesystem::path> files;
-    if (!LoadOpenFilesSetting(files)) {
+    DWORD activeTab = MAXDWORD;
+    if (!LoadOpenFilesSetting(files, &activeTab)) {
         ReportError("settingsFailed");
         return;
     }
-    for (const std::filesystem::path& file : files) {
+    int selected = -1;
+    for (size_t index = 0; index < files.size(); ++index) {
+        const std::filesystem::path& file = files[index];
         DWORD attributes = GetFileAttributesW(file.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            OpenFile(file);
+            if (OpenFile(file) && index == (activeTab & OpenFileIndexMask)) {
+                selected = activeIndex;
+            }
+        }
+    }
+    if (selected >= 0) {
+        SelectTab(selected);
+        if (activeTab & OpenFileSourceView) {
+            OpenSource();
         }
     }
 }
 
-/// Saves distinct message paths at shutdown when session remembering is enabled.
+/// Saves distinct message paths and the selected message or XML view when session remembering is enabled.
 void MainForm::SaveOpenFiles() {
     if (!settings.rememberOpenFiles) {
         return;
     }
     std::vector<std::filesystem::path> files;
     for (const MessageTab& message : messages) {
-        if (!message.sourceView && std::find(files.begin(), files.end(), message.path) == files.end()) {
+        if (std::find(files.begin(), files.end(), message.path) == files.end()) {
             files.push_back(message.path);
         }
     }
-    if (!SaveOpenFilesSetting(files)) {
+    DWORD activeTab = MAXDWORD;
+    MessageTab* current = CurrentMessage();
+    if (current) {
+        std::vector<std::filesystem::path>::const_iterator selected =
+            std::find(files.cbegin(), files.cend(), current->path);
+        if (selected != files.cend()) {
+            activeTab = static_cast<DWORD>(selected - files.cbegin());
+            if (current->sourceView) {
+                activeTab |= OpenFileSourceView;
+            }
+        }
+    }
+    if (!SaveOpenFilesSetting(files, activeTab)) {
         ReportError("settingsFailed");
     }
 }

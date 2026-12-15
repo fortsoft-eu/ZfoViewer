@@ -200,6 +200,9 @@ static InformationWordBreakState informationWordBreakState;
 /// Selected language used by the shared information forms.
 static AppLanguage componentLanguage = LANG_EN_US;
 
+/// Formats diagnostics using the same whole-word layout as information-form labels.
+static std::wstring WrapMessageBoxText(HWND owner, const wchar_t* text);
+
 /// Returns a borrowed localized UI string in the current application language.
 const wchar_t* T(TextId id) {
     return GetLocalizedText(componentLanguage, id);
@@ -418,7 +421,9 @@ int WINAPI ComponentMessageBoxW(HWND owner, LPCWSTR text, LPCWSTR title, UINT ty
     if (active && IsWindowEnabled(active) && GetPropW(active, InformationOwnerProperty) == controller) {
         owner = active;
     }
-    return MessageBoxW(owner, text, title && !lstrcmpW(title, L"MediaInfo") ? L"ZFO Viewer" : title, type);
+    std::wstring wrapped = WrapMessageBoxText(owner, text);
+    return MessageBoxW(owner, wrapped.c_str(),
+        title && !lstrcmpW(title, L"MediaInfo") ? L"ZFO Viewer" : title, type);
 }
 
 /// Reports whether visual styles are active for Windows and the current application.
@@ -989,7 +994,7 @@ static std::wstring RemoveCaptionMnemonic(const std::wstring& caption) {
 
 /// Draws or measures descriptive text using the same word wrapping and current font's line height.
 static int DrawWordWrappedText(HDC dc, const std::wstring& text, const RECT& bounds,
-        UINT prefix = DT_NOPREFIX) {
+        UINT prefix = DT_NOPREFIX, std::wstring* wrapped = nullptr) {
     TEXTMETRICW metrics = {};
     if (!GetTextMetricsW(dc, &metrics)) {
         return 0;
@@ -997,7 +1002,7 @@ static int DrawWordWrappedText(HDC dc, const std::wstring& text, const RECT& bou
     UiTextLine layout = GetUiTextLine(dc, text);
     int lineHeight = std::max(1L, layout.ascent + layout.descent + layout.gap);
     bool measure = (prefix & DT_CALCRECT) != 0;
-    int saved = SaveDC(dc);
+    int saved = measure ? 0 : SaveDC(dc);
     if (!measure) {
         IntersectClipRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom);
     }
@@ -1016,6 +1021,9 @@ static int DrawWordWrappedText(HDC dc, const std::wstring& text, const RECT& bou
                 };
                 DrawTextW(dc, line.c_str(), -1, &lineRect, DT_LEFT | DT_TOP | DT_SINGLELINE | prefix);
             }
+            if (wrapped) {
+                *wrapped += line + L"\r\n";
+            }
             line.clear();
             wchar_t newline = text[position++];
             if (position < text.size() && newline == L'\r' && text[position] == L'\n') {
@@ -1024,6 +1032,7 @@ static int DrawWordWrappedText(HDC dc, const std::wstring& text, const RECT& bou
             y += lineHeight;
             continue;
         }
+        size_t whitespaceStart = position;
         while (position < text.size()
                 && IsUnicodeWhitespace(text[position])
                 && text[position] != L'\r'
@@ -1038,7 +1047,13 @@ static int DrawWordWrappedText(HDC dc, const std::wstring& text, const RECT& bou
             continue;
         }
         std::wstring word = text.substr(wordStart, position - wordStart);
-        std::wstring candidate = line.empty() ? word : line + L" " + word;
+        std::wstring candidate = word;
+        if (!line.empty()) {
+            std::wstring whitespace = wrapped
+                ? text.substr(whitespaceStart, wordStart - whitespaceStart)
+                : L" ";
+            candidate = line + whitespace + word;
+        }
         SIZE extent = {};
         std::wstring measured = prefix & DT_NOPREFIX ? candidate : RemoveCaptionMnemonic(candidate);
         GetTextExtentPoint32W(dc, measured.c_str(), static_cast<int>(measured.size()), &extent);
@@ -1051,6 +1066,9 @@ static int DrawWordWrappedText(HDC dc, const std::wstring& text, const RECT& bou
                     y + layout.ascent + metrics.tmDescent
                 };
                 DrawTextW(dc, line.c_str(), -1, &lineRect, DT_LEFT | DT_TOP | DT_SINGLELINE | prefix);
+            }
+            if (wrapped) {
+                *wrapped += line + L"\r\n";
             }
             y += lineHeight;
             line = word;
@@ -1068,10 +1086,53 @@ static int DrawWordWrappedText(HDC dc, const std::wstring& text, const RECT& bou
             };
             DrawTextW(dc, line.c_str(), -1, &lineRect, DT_LEFT | DT_TOP | DT_SINGLELINE | prefix);
         }
+        if (wrapped) {
+            *wrapped += line;
+        }
         y += lineHeight;
     }
-    RestoreDC(dc, saved);
+    if (saved) {
+        RestoreDC(dc, saved);
+    }
     return y - bounds.top;
+}
+
+/// Formats diagnostics with the native message font and information labels' whole-word wrapping.
+static std::wstring WrapMessageBoxText(HWND owner, const wchar_t* text) {
+    if (!text) {
+        return std::wstring();
+    }
+    HFONT font = CreateSystemDialogFont(owner);
+    if (!font) {
+        return text;
+    }
+    HDC dc = GetDC(owner);
+    if (!dc) {
+        DeleteObject(font);
+        return text;
+    }
+    HGDIOBJ previous = SelectObject(dc, font);
+    std::wstring wrapped;
+    try {
+        SIZE width = InformationDialogUnits(font, 180, 0);
+        MONITORINFO monitor{ sizeof(monitor) };
+        if (GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            width.cx = std::min(width.cx, (monitor.rcWork.right - monitor.rcWork.left) / 2);
+        }
+        RECT bounds{ 0, 0, width.cx, 0 };
+        if (!DrawWordWrappedText(dc, text, bounds, DT_CALCRECT | DT_NOPREFIX, &wrapped)) {
+            wrapped = text;
+        }
+    } catch (...) {
+        SelectObject(dc, previous);
+        ReleaseDC(owner, dc);
+        DeleteObject(font);
+        throw;
+    }
+    SelectObject(dc, previous);
+    ReleaseDC(owner, dc);
+    DeleteObject(font);
+    return wrapped;
 }
 
 /// Paints owner-drawn product text using the control font, enabled-state color and parent background.
@@ -1878,8 +1939,11 @@ bool SaveRecentFilesSetting(const wchar_t* paths, DWORD length) {
     return result == ERROR_SUCCESS;
 }
 
-/// Loads the previous session message paths from the existing settings root.
-bool LoadOpenFilesSetting(std::vector<std::filesystem::path>& files) {
+/// Loads previous session paths and the optional selected message index and view from the settings root.
+bool LoadOpenFilesSetting(std::vector<std::filesystem::path>& files, DWORD* activeTab) {
+    if (activeTab) {
+        *activeTab = MAXDWORD;
+    }
     DWORD bytes = 0;
     LSTATUS result = RegGetValueW(HKEY_CURRENT_USER, SettingsKey, L"OpenFiles", RRF_RT_REG_MULTI_SZ,
         nullptr, nullptr, &bytes);
@@ -1900,11 +1964,19 @@ bool LoadOpenFilesSetting(std::vector<std::filesystem::path>& files) {
         files.emplace_back(cursor);
         cursor += wcslen(cursor) + 1;
     }
+    if (activeTab) {
+        DWORD selected = MAXDWORD;
+        bytes = sizeof(selected);
+        if (RegGetValueW(HKEY_CURRENT_USER, SettingsKey, L"OpenFilesActiveTab", RRF_RT_REG_DWORD,
+                nullptr, &selected, &bytes) == ERROR_SUCCESS) {
+            *activeTab = selected;
+        }
+    }
     return true;
 }
 
-/// Saves the previous session message paths without adding a registry subkey.
-bool SaveOpenFilesSetting(const std::vector<std::filesystem::path>& files) {
+/// Saves previous session paths and the selected message index and view without adding a registry subkey.
+bool SaveOpenFilesSetting(const std::vector<std::filesystem::path>& files, DWORD activeTab) {
     std::vector<wchar_t> paths;
     for (const std::filesystem::path& file : files) {
         paths.insert(paths.end(), file.c_str(), file.c_str() + file.native().size() + 1);
@@ -1924,6 +1996,10 @@ bool SaveOpenFilesSetting(const std::vector<std::filesystem::path>& files) {
     }
     result = RegSetValueExW(key, L"OpenFiles", 0, REG_MULTI_SZ,
         reinterpret_cast<const BYTE*>(paths.data()), static_cast<DWORD>(paths.size() * sizeof(wchar_t)));
+    if (result == ERROR_SUCCESS) {
+        result = RegSetValueExW(key, L"OpenFilesActiveTab", 0, REG_DWORD,
+            reinterpret_cast<const BYTE*>(&activeTab), sizeof(activeTab));
+    }
     RegCloseKey(key);
     return result == ERROR_SUCCESS;
 }

@@ -154,6 +154,10 @@ static const UINT helpVisibilityChangedMessage = WM_APP + 8;
 /// Routes only command keys from information controls to the main form.
 static const UINT InformationKeyMessage = WM_APP + 65;
 
+/// Selected message-list index and XML-view flag stored together for session restoration.
+inline constexpr DWORD OpenFileSourceView = 0x80000000;
+inline constexpr DWORD OpenFileIndexMask = 0x7FFFFFFF;
+
 /// Product identity and website used by the shared information forms.
 inline constexpr wchar_t PRODUCT_NAME[] = L"ZFO Viewer";
 inline constexpr wchar_t WEBSITE_URL[] = L"https://fortsoft.eu/zfoviewer/";
@@ -176,11 +180,11 @@ DWORD LoadRecentFilesSetting(wchar_t* paths, DWORD capacity);
 /// Stores the double-null-terminated recent-file list as a registry multi-string value.
 bool SaveRecentFilesSetting(const wchar_t* paths, DWORD length);
 
-/// Loads the previous session message paths from the existing settings root.
-bool LoadOpenFilesSetting(std::vector<std::filesystem::path>& files);
+/// Loads previous session paths and the optional selected message index and view from the settings root.
+bool LoadOpenFilesSetting(std::vector<std::filesystem::path>& files, DWORD* activeTab = nullptr);
 
-/// Saves the previous session message paths without adding a registry subkey.
-bool SaveOpenFilesSetting(const std::vector<std::filesystem::path>& files);
+/// Saves previous session paths and the selected message index and view without adding a registry subkey.
+bool SaveOpenFilesSetting(const std::vector<std::filesystem::path>& files, DWORD activeTab = MAXDWORD);
 
 /// Returns the saved export-format identifier, defaulting to UTF-8 text when it is absent or invalid.
 DWORD LoadExportType();
