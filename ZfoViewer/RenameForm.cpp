@@ -75,6 +75,81 @@ static const TextId PartCaptions[] = {
     TXT_RENAME_PART_SUBJECT
 };
 
+/// Skips a native dialog-template string or ordinal resource identifier.
+static const WORD* SkipDialogTemplateString(const WORD* value) {
+    if (*value == 0xFFFF) {
+        return value + 2;
+    }
+    while (*value != 0) {
+        value++;
+    }
+    return value + 1;
+}
+
+/// Lets Windows map a control's authored minimum width using the current native dialog font.
+static LONG DialogResourceControlWidth(HWND window, int resourceId, int id) {
+    HINSTANCE hInstance = GetModuleHandleW(nullptr);
+    HRSRC resource = FindResourceW(hInstance, MAKEINTRESOURCEW(resourceId), RT_DIALOG);
+    HGLOBAL loaded = resource == nullptr ? nullptr : LoadResource(hInstance, resource);
+    const WORD* definition = loaded == nullptr ? nullptr : static_cast<const WORD*>(LockResource(loaded));
+    if (definition == nullptr || SizeofResource(hInstance, resource) < 26 || definition[1] != 0xFFFF) {
+        return 0;
+    }
+    WORD count = definition[8];
+    const WORD* item = SkipDialogTemplateString(definition + 13);
+    item = SkipDialogTemplateString(item);
+    item = SkipDialogTemplateString(item);
+    if ((definition[6] & DS_SETFONT) != 0) {
+        item = SkipDialogTemplateString(item + 3);
+    }
+    for (WORD index = 0; index < count; index++) {
+        item = reinterpret_cast<const WORD*>(reinterpret_cast<UINT_PTR>(item) + 3 & ~UINT_PTR{ 3 });
+        int controlId = item[10] | item[11] << 16;
+        if (controlId == id) {
+            RECT bounds = RECT{ 0, 0, static_cast<short>(item[8]), 0 };
+            MapDialogRect(window, &bounds);
+            return bounds.right;
+        }
+        item = SkipDialogTemplateString(item + 12);
+        item = SkipDialogTemplateString(item);
+        WORD bytes = *item++;
+        item = reinterpret_cast<const WORD*>(reinterpret_cast<const BYTE*>(item) + bytes);
+    }
+    return 0;
+}
+
+/// Fits localized button text above its template width while preserving the current native height.
+static SIZE DialogButtonSize(HWND button, int resourceId) {
+    HWND parent = GetParent(button);
+    LONG width = DialogResourceControlWidth(parent, resourceId, GetDlgCtrlID(button));
+    SIZE size{};
+    if (!SendMessageW(button, BCM_GETIDEALSIZE, 0, reinterpret_cast<LPARAM>(&size))) {
+        HDC dc = GetDC(button);
+        if (dc != nullptr) {
+            HFONT font = reinterpret_cast<HFONT>(SendMessageW(button, WM_GETFONT, 0, 0));
+            HGDIOBJ previous = font == nullptr ? nullptr : SelectObject(dc, font);
+            std::wstring text(GetWindowTextLengthW(button) + 1, L'\0');
+            GetWindowTextW(button, &text[0], static_cast<int>(text.size()));
+            RECT bounds{};
+            DrawTextW(dc, text.c_str(), -1, &bounds, DT_CALCRECT | DT_SINGLELINE);
+            RECT padding = RECT{ 0, 0, 12, 0 };
+            MapDialogRect(parent, &padding);
+            size.cx = bounds.right + padding.right + 2 * GetSystemMetrics(SM_CXEDGE);
+            if (previous != nullptr) {
+                SelectObject(dc, previous);
+            }
+            ReleaseDC(button, dc);
+        }
+    }
+    if (size.cx < width) {
+        size.cx = width;
+    }
+    RECT bounds{};
+    GetWindowRect(button, &bounds);
+    size.cy = bounds.bottom - bounds.top;
+    return size;
+}
+
 /// Uses extended absolute local or UNC paths for file APIs without relying on system long-path settings.
 static std::filesystem::path FileSystemPath(const std::filesystem::path& path) {
     if (path.empty() || path.native().starts_with(L"\\\\?\\")) {
@@ -584,7 +659,7 @@ void RenameForm::Initialize() {
     CheckRadioButton(window, IDC_RENAME_SPACE, IDC_RENAME_UNDERSCORE, choice);
     UpdateWindowIcons(window, IDI_ZFOVIEWER);
     RebuildLists(0);
-    ApplyStyle();
+    ApplyStyle(false);
     if (!placement->Attach(window, "RenameForm")) {
         throw std::runtime_error("unexpectedError");
     }
@@ -620,11 +695,10 @@ void RenameForm::LayoutControls() const {
     SIZE margin = DialogUnits(font, 8, 8);
     SIZE gap = DialogUnits(font, 6, 6);
     int rowGap = DialogUnits(font, 0, 1).cy;
-    SIZE minimum = DialogUnits(font, DIALOG_BUTTON_WIDTH_DLU, DIALOG_BUTTON_HEIGHT_DLU);
-    SIZE button = PreferredButtonSize(GetDlgItem(window, IDOK), minimum);
-    SIZE close = PreferredButtonSize(GetDlgItem(window, IDCANCEL), minimum);
+    SIZE button = DialogButtonSize(GetDlgItem(window, IDOK), IDD_RENAME);
+    SIZE close = DialogButtonSize(GetDlgItem(window, IDCANCEL), IDD_RENAME);
     button.cx = std::max(button.cx, close.cx);
-    SIZE browse = PreferredButtonSize(GetDlgItem(window, IDC_RENAME_BROWSE), minimum);
+    SIZE browse = DialogButtonSize(GetDlgItem(window, IDC_RENAME_BROWSE), IDD_RENAME);
     browse.cy = button.cy;
     RECT bounds{};
     RECT client{};
