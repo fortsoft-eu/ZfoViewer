@@ -127,7 +127,8 @@ static void RevealFindTarget(HWND target, HWND search) {
     }
     SetWindowPos(search, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     HWND after = search;
-    if (GetWindowLongPtrW(search, GWL_EXSTYLE) & WS_EX_TOPMOST) {
+    if (GetWindowLongPtrW(search, GWL_EXSTYLE) & WS_EX_TOPMOST
+            && !(GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
         after = HWND_TOP;
     }
     SetWindowPos(target, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -1502,6 +1503,14 @@ void MainForm::Paint() {
 
 /// Handles main-window commands, tab and RichEdit notifications, printing, placement and lifecycle messages.
 LRESULT MainForm::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == findMatchMessage) {
+        HWND target = reinterpret_cast<HWND>(wParam);
+        if (find.GetWindow() != nullptr
+                && (target == help.GetWindow() || target == about.GetWindow() || target == window)) {
+            RevealFindTarget(target, find.GetWindow());
+        }
+        return 0;
+    }
     switch (message) {
         case InformationKeyMessage:
             return HandleKeyDown(*reinterpret_cast<MSG*>(lParam));
@@ -1583,9 +1592,6 @@ LRESULT MainForm::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             UpdateFindTarget();
             UpdateCommands();
             return 1;
-        case findMatchMessage:
-            RevealFindTarget(reinterpret_cast<HWND>(wParam), reinterpret_cast<HWND>(lParam));
-            return 0;
         case PrintCompleteMessage:
             CompletePrint(reinterpret_cast<PrintJob*>(lParam));
             return 0;
